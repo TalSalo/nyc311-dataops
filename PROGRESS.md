@@ -22,7 +22,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Create the public GitHub repo and push the project files | Pending |
+| 1 | Create the public GitHub repo and push the project files | Done |
 | 2 | Extract with Python (Socrata API: needed columns, last 90 days, incremental) and clean the data with Python | Pending |
 | 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date` | Pending |
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Pending |
@@ -37,3 +37,8 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 - Found that `requirements.txt` pins pandas 2.2.2 and psycopg2-binary 2.9.9, which do not install on Python 3.13. These will be updated to current versions in step 2.
 - Agreed on the architecture decisions above.
 - Created this PROGRESS.md.
+
+### 2026-12-21 - Step 1: GitHub repository
+- Created the public repo https://github.com/TalSalo/nyc311-dataops (branch `main`).
+- Added `.gitignore` so secrets (`.env`), virtual environments, dbt build output and local data files are never committed.
+- Pushed the initial files: `CLAUDE.md`, `PLAN.md`, `PROGRESS.md`, `requirements.txt`, `.gitignore`.
