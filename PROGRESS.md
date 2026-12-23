@@ -26,7 +26,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 | 2 | Extract with Python (Socrata API: needed columns, last 90 days, incremental) and clean the data with Python | Done (the incremental `:updated_at` filter is wired in step 5, where the last-run time is stored) |
 | 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Done (on local Docker Postgres with a 7-day sample) |
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Done |
-| 5 | Load into Neon Postgres and browse the data in DBeaver | Pending |
+| 5 | Load into Neon Postgres and browse the data in DBeaver | Done |
 | 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Pending |
 | 7 | Connect Power BI to Neon and build the analysis | Pending |
 
@@ -147,3 +147,34 @@ Hooks:
 Ephemeral:
 - `models/intermediate/int_date_spine.sql` (folder materialized as `ephemeral`): one row per day between the first and last request. `dim_date` now selects from it.
 - Verified: `dim_date` is unchanged (90 days, no gaps); no `int_date_spine` object exists in the database; the compiled SQL shows it inlined as `with __dbt__cte__int_date_spine as (...)`.
+
+### 2026-12-23 - Step 5: Neon (production) and incremental loading
+Setup:
+- Neon project `nyc311`, region US East (`us-east-1`), **Postgres 18.7** (Neon's default). Local Docker was switched from 19 to **18** so development and production run the same major version.
+- Connection settings live in `.env.neon` (git-ignored). `.gitignore` now ignores every `.env.*` file except the template `.env.example`. Neon needs the direct host (not `-pooler`) and `POSTGRES_SSLMODE=require`.
+- Commands against Neon: `dotenv -f .env.neon run -- python -m etl.run` and `dotenv -f .env.neon run -- dbt build --project-dir dbt --profiles-dir dbt`.
+- Incident: a first attempt had the password in the user field, so Neon's error message printed it. The password was reset in Neon.
+
+Full load:
+- 988,986 rows in 16 min (about 20 s per 50,000-row page: about 7 s to download, 12 s to write to Neon). This is exactly the API's count for the 90 days.
+- `dbt build` on Neon: 51 of 51 OK in about 30 s. `dim_problems` has 980 pairs, matching the analysis.
+
+| Table | Rows | Size |
+|---|---|---|
+| `marts.fact_service_requests` | 988,986 | 258 MB |
+| `raw.service_requests` | 988,986 | 243 MB |
+| `marts.dim_addresses` | 257,178 | 30 MB |
+| `marts.dim_locations` | 258,594 | 21 MB |
+| others | | < 1 MB |
+| **database** | | **576 MB of 1 GB** |
+
+Incremental loading (`etl/`):
+- The Socrata system field `:updated_at` (when the city last changed a row) is downloaded and stored as `raw.service_requests.source_updated_at`, which is added to older tables by `alter table ... add column if not exists`.
+- Each run reads the watermark `max(source_updated_at)`. If there is none (empty table, or only older rows), it does a full load of the window. Otherwise it loads `:updated_at > watermark AND created_date >= window start`.
+- Local test: full run (65,254 rows), then incremental with 0 rows, then with the watermark moved back 1 day it refetched 65,236 rows and the watermark returned exactly to 02:33:02.872.
+- Neon: the incremental run loaded 11,131 rows in 6 s (the rest of the city's 2026-12-23 batch), and the watermark became the true maximum, 02:33:02.872.
+
+API reliability:
+- A reload attempt failed with a read timeout: the API gave no answer for over 5 minutes. Measured right after: the same page took 110 s, and 2 of 3 attempts exceeded 120 s (normally 5-7 s). Unauthenticated access gets the lowest priority.
+- Neon stayed consistent: the partial run only refreshed 50,000 rows and moved the watermark to a safe, slightly earlier point, so no reload was needed.
+- Fix: one `requests.Session` with a `urllib3` `Retry` (5 retries, exponential waits, also on 429/5xx). Verified with a forced 1 ms timeout: 5 retries at 2, 4, 8, 16 s, then a clear error after 30 s.

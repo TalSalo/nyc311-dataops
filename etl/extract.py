@@ -11,6 +11,10 @@ from collections.abc import Iterator
 import pandas as pd
 # requests performs the HTTP GET calls to the API.
 import requests
+# HTTPAdapter plugs a retry policy into a requests session.
+from requests.adapters import HTTPAdapter
+# Retry (from urllib3, the library under requests) describes when and how often a failed request is repeated.
+from urllib3.util import Retry
 
 # The v2 "resource" endpoint of the dataset "311 Service Requests from 2020 to Present" (dataset id erm2-nwe9).
 API_URL = "https://data.cityofnewyork.us/resource/erm2-nwe9.json"
@@ -64,6 +68,24 @@ PAGE_SIZE = 50_000
 # Seconds to wait for one API response; without a token a full page can take over a minute, so allow 5 minutes.
 REQUEST_TIMEOUT = 300
 
+# Retry policy for the API, which without a token sometimes stalls (observed: no answer for over 5 minutes on
+# 2026-12-23, while the same page normally takes 5-70 seconds). One stall must not kill a whole unattended run.
+RETRY = Retry(
+    # Repeat a failed request up to 5 times before giving up.
+    total=5,
+    # Wait between attempts grows exponentially (about 1, 2, 4, 8, 16 seconds); a 429 "Retry-After" header wins.
+    backoff_factor=1,
+    # Also retry when the server answers "too many requests" (429) or reports a temporary server error (5xx).
+    status_forcelist=[429, 500, 502, 503, 504],
+    # Only GET is used; it is safe to repeat because it does not change anything on the server.
+    allowed_methods=["GET"],
+)
+
+# One HTTP session for all calls: it reuses the connection and applies the retry policy.
+SESSION = requests.Session()
+# Use the retry policy for every https:// URL called through this session.
+SESSION.mount("https://", HTTPAdapter(max_retries=RETRY))
+
 # A module-level logger named after this file ("etl.extract"), so log lines show where they come from.
 log = logging.getLogger(__name__)
 
@@ -102,8 +124,8 @@ def fetch_page(where: str, offset: int, limit: int) -> list[dict]:
         # $offset is how many rows of the ordered result to skip: 0, then 50000, then 100000, ...
         "$offset": offset,
     }
-    # Send the GET request and wait up to REQUEST_TIMEOUT seconds for the answer.
-    response = requests.get(API_URL, params=params, timeout=REQUEST_TIMEOUT)
+    # Send the GET request through the retrying session; each attempt waits up to REQUEST_TIMEOUT seconds.
+    response = SESSION.get(API_URL, params=params, timeout=REQUEST_TIMEOUT)
     # Stop with a clear error if the API answered with an HTTP error (for example 429 too many requests or 500).
     response.raise_for_status()
     # The body is a JSON list of objects, one per row; empty fields are simply missing from the object.
