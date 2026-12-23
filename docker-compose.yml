@@ -5,8 +5,8 @@
 services:
   # Service name "postgres"; other containers on the same network could reach it by this host name.
   postgres:
-    # Official Postgres 19 image on Alpine Linux (small); 19 is the latest major version and matches Neon.
-    image: postgres:19-alpine
+    # Official Postgres 18 image on Alpine Linux (small); 18 matches the Neon production database (Neon's default).
+    image: postgres:18-alpine
     # Fixed container name, so commands like "docker exec nyc311-postgres psql" are easy to type.
     container_name: nyc311-postgres
     # Restart the container automatically if it crashes or after Docker Desktop restarts, unless stopped by hand.

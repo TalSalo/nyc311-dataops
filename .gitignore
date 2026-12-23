@@ -2,8 +2,12 @@
 # Each pattern below is matched against paths relative to the repository root.
 
 # ---------------- Secrets ----------------
-# .env will hold the Neon Postgres host, user and password; committing it would leak them publicly.
+# .env holds the local Docker Postgres settings and password; committing it would leak them publicly.
 .env
+# .env.* covers every other settings file, for example .env.neon with the Neon host, user and password.
+.env.*
+# The "!" re-includes .env.example: the committed template that contains no secrets.
+!.env.example
 
 # ---------------- Python ----------------
 # .venv/ is the local Python virtual environment: thousands of installed library files, rebuilt from requirements.txt.
