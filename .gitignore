@@ -1,15 +1,26 @@
-# Secrets
+# .gitignore - lists files and folders that Git must never track or push to GitHub.
+# Each pattern below is matched against paths relative to the repository root.
+
+# ---------------- Secrets ----------------
+# .env will hold the Neon Postgres host, user and password; committing it would leak them publicly.
 .env
 
-# Python
+# ---------------- Python ----------------
+# .venv/ is the local Python virtual environment: thousands of installed library files, rebuilt from requirements.txt.
 .venv/
+# venv/ is the same as above, for the other common folder name, in case the environment is created with that name.
 venv/
+# __pycache__/ holds compiled Python bytecode (.pyc) that Python regenerates automatically on every run.
 __pycache__/
 
-# dbt generated files
+# ---------------- dbt generated files ----------------
+# target/ is where dbt writes compiled SQL and run results; it is regenerated on every dbt run.
 target/
+# dbt_packages/ holds third-party dbt packages downloaded by "dbt deps"; they are reinstalled from packages.yml.
 dbt_packages/
+# logs/ contains dbt run logs, which are local, large and change on every run.
 logs/
 
-# Local data files
+# ---------------- Local data ----------------
+# data/ is for any raw or cleaned files saved locally while developing; the real data lives in Postgres.
 data/

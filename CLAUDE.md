@@ -5,3 +5,5 @@
 ## See the @PLAN.md, after each step show the code, explain in details, and wait for approvel before continue.
 
 ### Make also a PROGRESS.md which will hold all your progress of the project, from that file later will be done readme.
+
+### for this project, do comments per every row. be as detailed as possible. 

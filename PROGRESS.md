@@ -42,3 +42,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 - Created the public repo https://github.com/TalSalo/nyc311-dataops (branch `main`).
 - Added `.gitignore` so secrets (`.env`), virtual environments, dbt build output and local data files are never committed.
 - Pushed the initial files: `CLAUDE.md`, `PLAN.md`, `PROGRESS.md`, `requirements.txt`, `.gitignore`.
+
+### 2026-12-23 - Privacy and code style
+- Rewrote the 2 existing commits to use the GitHub no-reply address (`167108180+TalSalo@users.noreply.github.com`) instead of a personal email, and force-pushed. The address is set for this repo only (`git config user.email`).
+- New project rule in `CLAUDE.md`: every line of code gets a detailed comment. Applied it to `.gitignore`.
