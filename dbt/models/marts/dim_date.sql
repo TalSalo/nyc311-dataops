@@ -1,23 +1,5 @@
 -- dim_date.sql - one row per calendar day from the first to the last request date, for trends over time.
-
--- First and last day that appear in the requests.
-with bounds as (
-    select
-        -- Earliest request date.
-        min(created_at)::date as first_day,
-        -- Latest request date.
-        max(created_at)::date as last_day
-    -- Read the dates from staging.
-    from {{ ref('stg_service_requests') }}
-),
-
--- One row per day between the bounds (no gaps, even on days without requests).
-days as (
-    -- generate_series produces every timestamp from first_day to last_day, one day apart; ::date drops the time.
-    select generate_series(first_day, last_day, interval '1 day')::date as day
-    -- Use the single row of bounds.
-    from bounds
-)
+-- The list of days comes from the ephemeral model int_date_spine (pasted in here as a CTE when dbt compiles).
 
 -- Calendar attributes of each day.
 select
@@ -45,5 +27,5 @@ select
     to_char(day, 'FMDay') as day_name,
     -- True on Saturday (6) and Sunday (7).
     extract(isodow from day) in (6, 7) as is_weekend
--- One row per day.
-from days
+-- One row per day, from the ephemeral date spine (no gaps, even on days without requests).
+from {{ ref('int_date_spine') }}

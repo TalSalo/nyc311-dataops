@@ -25,7 +25,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 | 1 | Create the public GitHub repo and push the project files | Done |
 | 2 | Extract with Python (Socrata API: needed columns, last 90 days, incremental) and clean the data with Python | Done (the incremental `:updated_at` filter is wired in step 5, where the last-run time is stored) |
 | 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Done (on local Docker Postgres with a 7-day sample) |
-| 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Pending |
+| 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Done |
 | 5 | Load into Neon Postgres and browse the data in DBeaver | Pending |
 | 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Pending |
 | 7 | Connect Power BI to Neon and build the analysis | Pending |
@@ -113,3 +113,37 @@ Verification on the 7-day sample:
 - 0 fact rows without a matching row in any of the 7 dimensions.
 - 0 problems missing from the seed.
 - Sizes: fact 18 MB, raw 16 MB, dims under 8 MB. Projected for 90 days: about 600 MB of Neon's 1 GB. The md5 text keys are the main cost; integer keys would roughly halve the fact table if space gets tight.
+
+### 2026-12-23 - Step 4: dbt tests, hooks, ephemeral model
+Assessment of what is needed:
+
+| Feature | Decision | Use |
+|---|---|---|
+| Tests | Needed | Data tests, freshness, a unit test (below) |
+| Pre-hook | Needed | Rolling 90-day retention, so Neon's free 1 GB is not filled in about 2 months (growth is about 7 MB/day) |
+| Post-hook | One use | Run log, so Power BI can show "Data as of". Indexes and grants need no hooks (dbt has native configs). |
+| Ephemeral | Not needed for performance | Added for demonstration as a reusable date spine (user's choice) |
+
+Tests (51 nodes in `dbt build`, all passing):
+- Source (`models/staging/_sources.yml`): `unique_key` unique and not null, `created_date` not null, and **freshness** on `loaded_at` (warn after 30 h, error after 54 h, i.e. one or two missed daily runs). Run: `dbt source freshness`.
+- Seed (`seeds/_seeds.yml`): `problem` unique and not null; `problem_category` limited to the 12 categories.
+- Marts (`models/marts/_marts.yml`): every dimension key unique and not null; all 7 fact foreign keys checked with `relationships`; status and channel accepted values (warn only, so a new value does not stop the pipeline); borough accepted values (fail); latitude and longitude inside NYC (`dbt_utils.accepted_range`); `resolution_hours >= 0`.
+- Cross-check of the Python cleaning (`dbt_utils.expression_is_true` on the fact): a close time at least a minute before the open time must be flagged.
+- Singular test `tests/assert_all_problems_categorized.sql`: warns when the city introduces a problem missing from the category CSV.
+- **Unit test** `resolution_hours_rules` (`models/staging/_staging.yml`): 4 hand-made rows (open, normal 2.5 h, minute rounding, flagged) with exact expected results.
+
+Tests proven to catch bad data (a fake row was inserted, then removed):
+- An unknown problem gave WARN; an invalid borough gave FAIL.
+- A close time a day before the open time, but not flagged, slipped through as 0 hours (`greatest(0, ...)`). This led to the cross-check test above, which then failed on it as intended.
+
+Fixes found by the tests:
+- The unit test showed that `resolution_hours` had 16 decimal places (Postgres numeric division). It is now rounded to 2 decimals as `numeric(10, 2)`.
+- SQL `--` comments inside a Jinja `config(...)` call break compilation, so model-config comments are written above the call.
+
+Hooks:
+- **Pre-hook** on `stg_service_requests`: `delete from raw.service_requests where created_date < current_date - var('retention_days')`, with `retention_days: 90` set in `dbt_project.yml`. Verified: a fake request from 2026-01-01 was deleted and no other row was touched.
+- **Post-hook** on `fact_service_requests`: creates `audit.dbt_runs` if missing and inserts the run id, build time, fact row count and `data_as_of` (newest request time). Verified: two builds gave two log rows.
+
+Ephemeral:
+- `models/intermediate/int_date_spine.sql` (folder materialized as `ephemeral`): one row per day between the first and last request. `dim_date` now selects from it.
+- Verified: `dim_date` is unchanged (90 days, no gaps); no `int_date_spine` object exists in the database; the compiled SQL shows it inlined as `with __dbt__cte__int_date_spine as (...)`.

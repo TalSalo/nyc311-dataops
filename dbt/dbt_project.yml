@@ -20,6 +20,11 @@ target-path: "target"
 # Folders that "dbt clean" deletes: build output and downloaded packages.
 clean-targets: ["target", "dbt_packages"]
 
+# Project variables; override on the command line, for example: dbt build --vars '{retention_days: 30}'.
+vars:
+  # Rolling window in days: the pre-hook of stg_service_requests deletes raw requests opened earlier than this.
+  retention_days: 90
+
 # Settings applied to whole folders of models.
 models:
   # Applies to every model of this project.
@@ -30,6 +35,10 @@ models:
       +materialized: view
       # Put them in the schema "staging" (the profile schema is prefixed, see macros/generate_schema_name.sql).
       +schema: staging
+    # models/intermediate: reusable building blocks between staging and marts.
+    intermediate:
+      # Ephemeral: never created in the database; dbt pastes the SQL into the models that use it, as a CTE.
+      +materialized: ephemeral
     # models/marts: the star schema that Power BI reads.
     marts:
       # Build the dimensions and the fact as real tables, so Power BI queries are fast.

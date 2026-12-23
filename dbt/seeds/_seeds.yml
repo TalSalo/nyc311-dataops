@@ -1,4 +1,4 @@
-# _seeds.yml - settings and documentation of the seed CSV files (CSV files cannot hold comments themselves).
+# _seeds.yml - settings, documentation and tests of the seed CSV files (CSV files cannot hold comments themselves).
 
 # dbt properties file format version.
 version: 2
@@ -19,13 +19,39 @@ seeds:
         problem: text
         # The category, for example NOISE.
         problem_category: text
-    # Column documentation.
+    # Column documentation and tests.
     columns:
       # First column.
       - name: problem
         # What it holds.
         description: Problem (complaint_type) exactly as cleaned by Python, uppercased.
+        # Tests on this column.
+        data_tests:
+          # A problem may appear only once, otherwise the join in dim_problems would duplicate rows.
+          - unique
+          # Every line must name a problem.
+          - not_null
       # Second column.
       - name: problem_category
         # What it holds.
         description: Summary category, one of 12 (NOISE, PARKING & VEHICLES, HOUSING & BUILDINGS, ...).
+        # Tests on this column.
+        data_tests:
+          # Only the 12 agreed categories are allowed, so a typo in the CSV fails the build.
+          - accepted_values:
+              # Arguments of the test.
+              arguments:
+                # The allowed category names (the same list is tested on dim_problems).
+                values:
+                  - NOISE
+                  - PARKING & VEHICLES
+                  - HOUSING & BUILDINGS
+                  - SANITATION
+                  - STREETS & SIDEWALKS
+                  - WATER & SEWER
+                  - HOMELESS & ENCAMPMENTS
+                  - PARKS & TREES
+                  - HEALTH & ENVIRONMENT
+                  - PUBLIC SAFETY
+                  - CONSUMER & BUSINESS
+                  - OTHER

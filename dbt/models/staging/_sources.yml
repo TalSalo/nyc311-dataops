@@ -1,4 +1,5 @@
-# _sources.yml - declares the raw table that Python loads, so dbt models can read it with source('raw', ...).
+# _sources.yml - declares the raw table that Python loads, so dbt models can read it with source('raw', ...),
+# and tests it: unique keys, required values, and freshness (did the daily load run?).
 
 # dbt properties file format version.
 version: 2
@@ -17,3 +18,29 @@ sources:
       - name: service_requests
         # Shown in dbt docs.
         description: NYC 311 service requests, upserted by unique_key on every pipeline run.
+        # Source-level settings.
+        config:
+          # Column that records when Python last wrote each row; "dbt source freshness" looks at its maximum.
+          loaded_at_field: loaded_at
+          # Freshness thresholds: the pipeline runs daily, so a gap of more than a day means a run was missed.
+          freshness:
+            # Warn when the newest row is older than 30 hours (one missed daily run, with some slack).
+            warn_after: {count: 30, period: hour}
+            # Error when it is older than 54 hours (two missed daily runs).
+            error_after: {count: 54, period: hour}
+        # Column-level tests.
+        columns:
+          # The request id.
+          - name: unique_key
+            # Tests on this column.
+            data_tests:
+              # Each request must be stored only once (the loader upserts on this key).
+              - unique
+              # Every row must have an id.
+              - not_null
+          # The open time.
+          - name: created_date
+            # Tests on this column.
+            data_tests:
+              # Every request has an open time (also the basis of date_key).
+              - not_null

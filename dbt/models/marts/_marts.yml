@@ -1,0 +1,323 @@
+# _marts.yml - documentation and data tests of the star schema (fact + 7 dimensions) that Power BI reads.
+
+# dbt properties file format version.
+version: 2
+
+# The list of documented models.
+models:
+  # ---------------- Fact ----------------
+  # The fact table.
+  - name: fact_service_requests
+    # Shown in dbt docs.
+    description: One row per NYC 311 service request, with keys to all dimensions and the resolution time.
+    # Model-level tests (they look at several columns of a row).
+    data_tests:
+      # Cross-check the Python cleaning: a close time at least a minute before the open time must be flagged,
+      # otherwise greatest(0, ...) in staging would silently turn the bad duration into 0 hours.
+      - dbt_utils.expression_is_true:
+          # Arguments of the test.
+          arguments:
+            # Rows that break this rule are reported.
+            expression: "is_closed_before_created or closed_at is null or closed_at >= date_trunc('minute', created_at)"
+    # Column tests.
+    columns:
+      # Natural key of the fact.
+      - name: request_id
+        # Tests on this column.
+        data_tests:
+          # One row per request.
+          - unique
+          # Every row has an id.
+          - not_null
+      # Foreign key to dim_date.
+      - name: date_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its day in dim_date (no gaps in the calendar).
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_date')
+                # The column of that dimension.
+                field: date_key
+      # Foreign key to dim_agencies.
+      - name: agency_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its agency.
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_agencies')
+                # The column of that dimension.
+                field: agency_key
+      # Foreign key to dim_statuses.
+      - name: status_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its status.
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_statuses')
+                # The column of that dimension.
+                field: status_key
+      # Foreign key to dim_channels.
+      - name: channel_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its channel.
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_channels')
+                # The column of that dimension.
+                field: channel_key
+      # Foreign key to dim_problems.
+      - name: problem_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its problem pair.
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_problems')
+                # The column of that dimension.
+                field: problem_key
+      # Foreign key to dim_addresses.
+      - name: address_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its address row (also the "no address" row).
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_addresses')
+                # The column of that dimension.
+                field: address_key
+      # Foreign key to dim_locations.
+      - name: location_key
+        # Tests on this column.
+        data_tests:
+          # Every request must find its location row (also the "no coordinates" row).
+          - relationships:
+              # Arguments of the test.
+              arguments:
+                # The dimension the key must exist in.
+                to: ref('dim_locations')
+                # The column of that dimension.
+                field: location_key
+      # Open time.
+      - name: created_at
+        # Tests on this column.
+        data_tests:
+          # Every request has an open time.
+          - not_null
+      # Resolution time in hours (question 4).
+      - name: resolution_hours
+        # Tests on this column.
+        data_tests:
+          # Resolution time can never be negative (bad dates are flagged and get null instead).
+          - dbt_utils.accepted_range:
+              # Arguments of the test.
+              arguments:
+                # Lowest allowed value.
+                min_value: 0
+
+  # ---------------- Dimensions ----------------
+  # Agencies.
+  - name: dim_agencies
+    # Shown in dbt docs.
+    description: One row per city agency (question 1).
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: agency_key
+        # Tests on this column.
+        data_tests:
+          # Fails if an agency code ever gets two different names (two rows, same key).
+          - unique
+          # Every row has a key.
+          - not_null
+
+  # Statuses.
+  - name: dim_statuses
+    # Shown in dbt docs.
+    description: One row per request status (question 6).
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: status_key
+        # Tests on this column.
+        data_tests:
+          # One row per status.
+          - unique
+          # Every row has a key.
+          - not_null
+      # Status text.
+      - name: status
+        # Tests on this column.
+        data_tests:
+          # The statuses seen in the data; a new one only warns, so the pipeline keeps running.
+          - accepted_values:
+              # Arguments of the test.
+              arguments:
+                # The known statuses.
+                values: ["Open", "Assigned", "In Progress", "Pending", "Closed", "Unspecified"]
+              # Test settings.
+              config:
+                # Warn instead of failing the build.
+                severity: warn
+
+  # Channels.
+  - name: dim_channels
+    # Shown in dbt docs.
+    description: One row per submission channel (question 5).
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: channel_key
+        # Tests on this column.
+        data_tests:
+          # One row per channel.
+          - unique
+          # Every row has a key.
+          - not_null
+      # Channel text.
+      - name: channel
+        # Tests on this column.
+        data_tests:
+          # The channels seen in the data; a new one only warns.
+          - accepted_values:
+              # Arguments of the test.
+              arguments:
+                # The known channels.
+                values: ["ONLINE", "MOBILE", "PHONE", "UNKNOWN", "OTHER"]
+              # Test settings.
+              config:
+                # Warn instead of failing the build.
+                severity: warn
+
+  # Problems.
+  - name: dim_problems
+    # Shown in dbt docs.
+    description: One row per (problem, problem detail) pair, with its summary category from the seed.
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: problem_key
+        # Tests on this column.
+        data_tests:
+          # One row per pair (fails if the seed had a duplicate problem).
+          - unique
+          # Every row has a key.
+          - not_null
+      # Summary category.
+      - name: problem_category
+        # Tests on this column.
+        data_tests:
+          # Never empty: unknown problems fall back to OTHER.
+          - not_null
+          # Only the 12 agreed categories.
+          - accepted_values:
+              # Arguments of the test.
+              arguments:
+                # The allowed category names (same list as the seed test).
+                values:
+                  - NOISE
+                  - PARKING & VEHICLES
+                  - HOUSING & BUILDINGS
+                  - SANITATION
+                  - STREETS & SIDEWALKS
+                  - WATER & SEWER
+                  - HOMELESS & ENCAMPMENTS
+                  - PARKS & TREES
+                  - HEALTH & ENVIRONMENT
+                  - PUBLIC SAFETY
+                  - CONSUMER & BUSINESS
+                  - OTHER
+
+  # Addresses.
+  - name: dim_addresses
+    # Shown in dbt docs.
+    description: One row per distinct address (questions 2 and 3), including one row with no address.
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: address_key
+        # Tests on this column.
+        data_tests:
+          # One row per address.
+          - unique
+          # Every row has a key.
+          - not_null
+      # Borough.
+      - name: borough
+        # Tests on this column.
+        data_tests:
+          # The 5 boroughs plus UNSPECIFIED; anything else is a cleaning bug, so this fails the build.
+          - accepted_values:
+              # Arguments of the test.
+              arguments:
+                # The allowed boroughs.
+                values: ["BRONX", "BROOKLYN", "MANHATTAN", "QUEENS", "STATEN ISLAND", "UNSPECIFIED"]
+
+  # Locations.
+  - name: dim_locations
+    # Shown in dbt docs.
+    description: One row per distinct coordinate pair, including one row with no coordinates.
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: location_key
+        # Tests on this column.
+        data_tests:
+          # One row per coordinate pair.
+          - unique
+          # Every row has a key.
+          - not_null
+      # Latitude.
+      - name: latitude
+        # Tests on this column.
+        data_tests:
+          # Must lie inside the New York City area (nulls are allowed and ignored).
+          - dbt_utils.accepted_range:
+              # Arguments of the test.
+              arguments:
+                # Southern edge (south of Staten Island).
+                min_value: 40.47
+                # Northern edge (north of the Bronx).
+                max_value: 40.93
+      # Longitude.
+      - name: longitude
+        # Tests on this column.
+        data_tests:
+          # Must lie inside the New York City area (nulls are allowed and ignored).
+          - dbt_utils.accepted_range:
+              # Arguments of the test.
+              arguments:
+                # Western edge (west of Staten Island).
+                min_value: -74.27
+                # Eastern edge (east of Queens).
+                max_value: -73.68
+
+  # Calendar.
+  - name: dim_date
+    # Shown in dbt docs.
+    description: One row per calendar day between the first and the last request; mark as date table in Power BI.
+    # Column tests.
+    columns:
+      # Primary key.
+      - name: date_key
+        # Tests on this column.
+        data_tests:
+          # One row per day.
+          - unique
+          # Every row has a key.
+          - not_null

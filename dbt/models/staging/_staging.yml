@@ -1,0 +1,50 @@
+# _staging.yml - documentation and unit tests of the staging model.
+# A unit test feeds hand-made input rows to a model and compares its output with expected rows, so it checks the
+# SQL logic itself (independent of whatever the real data looks like today).
+
+# dbt properties file format version.
+version: 2
+
+# Model documentation.
+models:
+  # The staging view.
+  - name: stg_service_requests
+    # Shown in dbt docs.
+    description: >
+      One row per request with friendly names, resolution_hours, date_key and all surrogate keys.
+      The pre-hook (step 4) trims raw.service_requests to the rolling retention window before the view is built.
+
+# Unit tests.
+unit_tests:
+  # Test of the resolution_hours rules.
+  - name: resolution_hours_rules
+    # Shown in dbt docs and in the test output.
+    description: Open -> null; normal -> exact hours; closed in the same minute (rounding) -> 0; flagged -> null.
+    # The model under test.
+    model: stg_service_requests
+    # The input rows that replace the real source during the test.
+    given:
+      # Replace raw.service_requests with these 4 rows (columns not listed are null).
+      - input: source('raw', 'service_requests')
+        # The rows.
+        rows:
+          # 1. Still open: no closed_date.
+          - {unique_key: 1, created_date: "2026-12-20 10:00:00", closed_date: null, closed_before_created: false}
+          # 2. Normal: closed 2.5 hours after opening.
+          - {unique_key: 2, created_date: "2026-12-20 10:00:00", closed_date: "2026-12-20 12:30:00", closed_before_created: false}
+          # 3. Rounding: opened 10:00:45, closed "10:00:00" (closed_date is rounded down to the minute).
+          - {unique_key: 3, created_date: "2026-12-20 10:00:45", closed_date: "2026-12-20 10:00:00", closed_before_created: false}
+          # 4. Bad source data, flagged by Python: closed a day before it was opened.
+          - {unique_key: 4, created_date: "2026-12-20 10:00:00", closed_date: "2026-12-19 10:00:00", closed_before_created: true}
+    # The expected output (only the columns listed here are compared).
+    expect:
+      # Expected rows.
+      rows:
+        # 1. Open: no resolution time.
+        - {request_id: 1, resolution_hours: null}
+        # 2. Normal: 2.5 hours.
+        - {request_id: 2, resolution_hours: 2.5}
+        # 3. Rounding: never negative, so 0.
+        - {request_id: 3, resolution_hours: 0}
+        # 4. Flagged: no resolution time.
+        - {request_id: 4, resolution_hours: null}

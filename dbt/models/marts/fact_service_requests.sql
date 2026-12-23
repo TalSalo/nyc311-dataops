@@ -1,6 +1,26 @@
 -- fact_service_requests.sql - the fact table: one row per service request, with keys to every dimension and the
 -- measures used by the analysis questions.
 
+-- Model settings (comments cannot go inside config(...), which is Jinja code, so they are written here):
+-- post_hook is a list of SQL statements dbt runs right after this table is built. Together they keep a run log:
+--   1. create the schema "audit" if it does not exist yet;
+--   2. create the log table audit.dbt_runs if it does not exist yet (one row per successful build);
+--   3. insert this run: dbt's unique run id, the build time, the fact row count, and the newest request time.
+-- Power BI reads max(data_as_of) from this table to show "Data as of <date>".
+{{ config(
+    post_hook=[
+        "create schema if not exists audit",
+        "create table if not exists audit.dbt_runs (
+             invocation_id text primary key,
+             built_at timestamptz not null,
+             fact_rows bigint not null,
+             data_as_of timestamp
+         )",
+        "insert into audit.dbt_runs (invocation_id, built_at, fact_rows, data_as_of)
+         select '{{ invocation_id }}', now(), count(*), max(created_at) from {{ this }}"
+    ]
+) }}
+
 select
     -- Request id from the source (natural key); one row per request.
     request_id,
