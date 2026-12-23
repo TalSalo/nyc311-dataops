@@ -1,5 +1,7 @@
 """Run the Python part of the pipeline: extract pages from the API, clean each one, and upsert it into Postgres.
 
+The first run (empty table) loads the whole window; later runs load only rows changed since the last one.
+
 Usage: python -m etl.run [--days 90] [--max-rows N]
 """
 
@@ -40,16 +42,24 @@ def main() -> None:
     args = parse_args()
     # Put the POSTGRES_* settings from .env into the environment (in GitHub Actions they come from secrets instead).
     load_dotenv()
-    # Build the SoQL filter, for example created_date >= '2026-12-16' for --days 7.
-    where = extract.first_load_filter(args.days)
-    # Log what is about to happen.
-    log.info("Loading with filter: %s", where)
     # Running total of rows written to Postgres.
     total = 0
     # Open one database connection for the whole run; "with" closes it at the end.
     with load.connect() as conn:
-        # Make sure the raw schema and table exist.
+        # Make sure the raw schema and table exist (and add the watermark column to older tables).
         load.create_raw_table(conn)
+        # The newest :updated_at already stored, or None for an empty table / rows without a watermark.
+        since = load.last_source_update(conn)
+        # No watermark: full load of the window, for example created_date >= '2026-09-24' for --days 90.
+        if since is None:
+            # Filter on the open date only.
+            where = extract.first_load_filter(args.days)
+        # Watermark found: incremental load, only rows the city changed since then (new requests and updates).
+        else:
+            # Filter on :updated_at after the watermark, inside the same window.
+            where = extract.incremental_filter(since, args.days)
+        # Log which kind of load this is and its filter.
+        log.info("%s load with filter: %s", "Full" if since is None else "Incremental", where)
         # Download the matching rows page by page.
         for raw_page in extract.extract_pages(where, max_rows=args.max_rows):
             # Clean the page (types, spacing, case, ZIPs, bad-date flag) and upsert it.

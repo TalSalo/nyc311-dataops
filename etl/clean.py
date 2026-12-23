@@ -99,6 +99,9 @@ def clean(raw: pd.DataFrame) -> pd.DataFrame:
     for column in DATE_COLUMNS:
         # Parse ISO 8601 text into real date-times; empty values become NaT (not-a-time).
         df[column] = pd.to_datetime(df[column], format="ISO8601")
+    # The watermark arrives as ISO text in UTC with a "Z", for example "2026-12-23T02:31:16.893Z"; parse it into a
+    # time-zone-aware date-time (UTC), so it is stored exactly in Postgres (timestamptz).
+    df["source_updated_at"] = pd.to_datetime(df["source_updated_at"], format="ISO8601")
     # Go through every numeric column.
     for column in NUMBER_COLUMNS:
         # Parse the text into floating-point numbers; empty values become NaN.

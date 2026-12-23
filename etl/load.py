@@ -2,6 +2,8 @@
 
 # os reads the database settings (host, user, password, ...) from environment variables.
 import os
+# datetime is the type of the incremental-load watermark returned by last_source_update().
+from datetime import datetime
 
 # pandas is the type of the cleaned page we receive from clean.py.
 import pandas as pd
@@ -49,6 +51,8 @@ RAW_COLUMNS = {
     "longitude": "double precision",
     # True when the close time is at least a minute before the open time (bad source data).
     "closed_before_created": "boolean not null",
+    # When the city last changed the row (Socrata :updated_at, UTC); its maximum is the incremental-load watermark.
+    "source_updated_at": "timestamptz",
 }
 
 
@@ -86,8 +90,17 @@ def create_raw_table(conn: psycopg.Connection) -> None:
             f"create table if not exists {RAW_TABLE} (\n    {columns_sql},\n"
             "    loaded_at timestamptz not null default now()\n)"
         )
+        # Migration for tables created before incremental loading existed: add the watermark column if it is missing.
+        cur.execute(f"alter table {RAW_TABLE} add column if not exists source_updated_at timestamptz")
     # Make the changes permanent.
     conn.commit()
+
+
+# Read the incremental-load watermark: the newest :updated_at already stored.
+def last_source_update(conn: psycopg.Connection) -> datetime | None:
+    """Return max(source_updated_at) of the raw table, or None if the table is empty or has no watermarks yet."""
+    # max() of an empty table, or of a column that is all NULL (rows loaded before the migration), returns NULL.
+    return conn.execute(f"select max(source_updated_at) from {RAW_TABLE}").fetchone()[0]
 
 
 # Convert a cleaned page into plain Python rows (None for missing values) that psycopg can send.

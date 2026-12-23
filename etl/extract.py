@@ -2,8 +2,8 @@
 
 # logging prints progress messages with a timestamp, so long downloads show where they are.
 import logging
-# datetime and timedelta compute the start date of the download window (for example "90 days ago").
-from datetime import date, timedelta
+# date/timedelta compute the start of the download window ("90 days ago"); datetime and timezone format watermarks.
+from datetime import date, datetime, timedelta, timezone
 # Iterator is the type hint for a function that yields pages one by one instead of returning them all at once.
 from collections.abc import Iterator
 
@@ -15,7 +15,8 @@ import requests
 # The v2 "resource" endpoint of the dataset "311 Service Requests from 2020 to Present" (dataset id erm2-nwe9).
 API_URL = "https://data.cityofnewyork.us/resource/erm2-nwe9.json"
 
-# The 16 source columns the analysis questions need (see questions.md); everything else is never downloaded.
+# The 16 source columns the analysis questions need (see questions.md) plus the :updated_at watermark;
+# everything else is never downloaded.
 COLUMNS = [
     # unique_key is the request's id: the primary key that identifies one service request.
     "unique_key",
@@ -49,7 +50,13 @@ COLUMNS = [
     "latitude",
     # longitude of the incident location: dim_locations (for maps).
     "longitude",
+    # :updated_at is a Socrata system field: when the city last changed the row (UTC). Stored as source_updated_at,
+    # it is the watermark for incremental loads (the next run asks only for rows changed after the newest one).
+    ":updated_at",
 ]
+
+# The system field :updated_at is renamed, because a name starting with ":" is awkward in pandas and Postgres.
+RENAMES = {":updated_at": "source_updated_at"}
 
 # Rows per API call; 50,000 is the documented maximum page size of the Socrata v2 API.
 PAGE_SIZE = 50_000
@@ -70,12 +77,21 @@ def first_load_filter(days: int = 90) -> str:
     return f"created_date >= '{start.isoformat()}'"
 
 
+# Build the SoQL filter for an incremental load: rows the city changed after `since`, inside the same window.
+def incremental_filter(since: datetime, days: int = 90) -> str:
+    """Return a SoQL WHERE clause selecting rows updated after `since` and created in the last `days` days."""
+    # :updated_at is in UTC; convert the watermark to UTC and format it with milliseconds, like the API does.
+    watermark = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+    # Changed after the watermark AND still inside the retention window (older requests would be deleted anyway).
+    return f":updated_at > '{watermark}' AND {first_load_filter(days)}"
+
+
 # Download a single page of rows from the API.
 def fetch_page(where: str, offset: int, limit: int) -> list[dict]:
     """Download up to `limit` rows matching `where`, skipping the first `offset` rows."""
     # Query parameters in Socrata's SoQL language; requests URL-encodes them for us.
     params = {
-        # $select asks only for our 16 columns, which cuts the download size by more than half.
+        # $select asks only for our 17 fields, which cuts the download size by more than half.
         "$select": ",".join(COLUMNS),
         # $where filters on the server, so only the rows we want are sent.
         "$where": where,
@@ -109,10 +125,11 @@ def extract_pages(where: str, max_rows: int | None = None) -> Iterator[pd.DataFr
         if not rows:
             # Leave the loop; the generator then ends.
             break
-        # Build the DataFrame with all 16 columns in a fixed order, even if some are missing in this page.
+        # Build the DataFrame with all 17 fields in a fixed order (even if some are missing in this page) and rename
+        # :updated_at to source_updated_at.
         # dtype="str" keeps every column as text (the API sends only text); without it, a column that is empty in
         # every row of the page would be guessed as float and the text cleaning (.str) would fail on it.
-        page = pd.DataFrame(rows, columns=COLUMNS, dtype="str")
+        page = pd.DataFrame(rows, columns=COLUMNS, dtype="str").rename(columns=RENAMES)
         # Move the offset forward by the number of rows received.
         offset += len(rows)
         # Report progress, for example "Downloaded 50000 rows (total 100000)".
