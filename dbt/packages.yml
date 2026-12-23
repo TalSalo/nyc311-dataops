@@ -1,0 +1,8 @@
+# packages.yml - third-party dbt packages; "dbt deps" downloads them into dbt_packages/ (ignored by git).
+
+# The list of packages.
+packages:
+  # dbt_utils: standard helpers from dbt Labs, used for surrogate keys and extra data tests.
+  - package: dbt-labs/dbt_utils
+    # Pinned to the latest release, so every run uses the same version.
+    version: 1.4.2

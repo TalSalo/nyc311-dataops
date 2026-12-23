@@ -1,8 +1,15 @@
 # requirements.txt - Python libraries the pipeline needs, pinned to exact versions so every run (local or GitHub) is identical.
 # Install them with: pip install -r requirements.txt
-# Database libraries (for loading into Postgres) will be added in step 5, when they are first used.
 
 # pandas holds the downloaded rows as a table (DataFrame) and does all the cleaning: types, text case, flags.
 pandas==3.1.2
 # requests sends the HTTP calls to the NYC Open Data (Socrata v2) API and returns the JSON responses.
 requests==2.34.2
+# psycopg (version 3, the successor of psycopg2) connects Python to Postgres; [binary] ships a prebuilt driver.
+psycopg[binary]==3.3.11
+# python-dotenv reads the database settings from the local .env file into environment variables.
+python-dotenv==1.2.4
+# dbt-core is the dbt engine: it compiles the SQL models, runs them in order, and runs the data tests.
+dbt-core==1.12.8
+# dbt-postgres is the dbt adapter that lets dbt-core talk to Postgres (local Docker and Neon).
+dbt-postgres==1.11.0

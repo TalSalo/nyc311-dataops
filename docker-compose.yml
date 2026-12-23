@@ -1,0 +1,44 @@
+# docker-compose.yml - runs a local Postgres server in Docker for developing and testing the dbt models.
+# Start it with: docker compose up -d     Stop it with: docker compose down     (the data survives in the volume)
+
+# The list of containers (services) this file defines; here only one: the database.
+services:
+  # Service name "postgres"; other containers on the same network could reach it by this host name.
+  postgres:
+    # Official Postgres 19 image on Alpine Linux (small); 19 is the latest major version and matches Neon.
+    image: postgres:19-alpine
+    # Fixed container name, so commands like "docker exec nyc311-postgres psql" are easy to type.
+    container_name: nyc311-postgres
+    # Restart the container automatically if it crashes or after Docker Desktop restarts, unless stopped by hand.
+    restart: unless-stopped
+    # Environment variables the Postgres image reads on its first start to create the user and database.
+    environment:
+      # Database user name, read from the .env file (POSTGRES_USER=...).
+      POSTGRES_USER: ${POSTGRES_USER}
+      # Password of that user, read from the .env file; never written in this committed file.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Name of the database created on first start, read from the .env file.
+      POSTGRES_DB: ${POSTGRES_DB}
+    # Publish the container's Postgres port to the PC, so Python, dbt and DBeaver can connect to localhost.
+    ports:
+      # "PC port : container port"; 5432 is Postgres's standard port.
+      - "${POSTGRES_PORT}:5432"
+    # Store the database files in a named Docker volume, so data is kept when the container is recreated.
+    volumes:
+      # Volume "pgdata" mounted where Postgres 18+ images keep their data (/var/lib/postgresql).
+      - pgdata:/var/lib/postgresql
+    # Docker checks every few seconds whether Postgres accepts connections; "healthy" means ready to use.
+    healthcheck:
+      # pg_isready is Postgres's own readiness check, run inside the container for our user and database.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      # Run the check every 5 seconds.
+      interval: 5s
+      # Give each check up to 5 seconds to answer.
+      timeout: 5s
+      # Mark the container unhealthy only after 10 failed checks in a row.
+      retries: 10
+
+# Named volumes used above; Docker creates and manages them.
+volumes:
+  # The volume holding the database files; remove it with "docker compose down -v" to start from empty.
+  pgdata:

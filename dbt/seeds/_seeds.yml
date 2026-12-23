@@ -1,0 +1,31 @@
+# _seeds.yml - settings and documentation of the seed CSV files (CSV files cannot hold comments themselves).
+
+# dbt properties file format version.
+version: 2
+
+# The list of documented seeds.
+seeds:
+  # Seed file problem_categories.csv: maps each Problem (complaint_type, uppercased) to a summary category.
+  - name: problem_categories
+    # Shown in dbt docs.
+    description: >
+      Hand-reviewed mapping of the 181 NYC 311 "Problem" values (complaint_type, uppercased) to 12 summary
+      categories. Edit this file to recategorize; problems missing here are shown as OTHER in dim_problems.
+    # Seed-specific settings.
+    config:
+      # Force both columns to text, so dbt never guesses another type.
+      column_types:
+        # The problem name, for example NOISE - RESIDENTIAL.
+        problem: text
+        # The category, for example NOISE.
+        problem_category: text
+    # Column documentation.
+    columns:
+      # First column.
+      - name: problem
+        # What it holds.
+        description: Problem (complaint_type) exactly as cleaned by Python, uppercased.
+      # Second column.
+      - name: problem_category
+        # What it holds.
+        description: Summary category, one of 12 (NOISE, PARKING & VEHICLES, HOUSING & BUILDINGS, ...).

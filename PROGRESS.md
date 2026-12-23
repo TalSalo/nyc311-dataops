@@ -24,7 +24,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 |---|---|---|
 | 1 | Create the public GitHub repo and push the project files | Done |
 | 2 | Extract with Python (Socrata API: needed columns, last 90 days, incremental) and clean the data with Python | Done (the incremental `:updated_at` filter is wired in step 5, where the last-run time is stored) |
-| 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Pending |
+| 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Done (on local Docker Postgres with a 7-day sample) |
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Pending |
 | 5 | Load into Neon Postgres and browse the data in DBeaver | Pending |
 | 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Pending |
@@ -87,3 +87,29 @@ Tests (real API data):
 - Paging: 1,200 rows came in as 500 + 500 + 200, with 1,200 unique keys.
 - Cleaning on 5,000 rows: same row count, no extra spaces or lowercase left, all ZIPs 5 digits or empty, correct types.
 - Flag on all 970 suspect rows: exactly the 348 real errors are flagged.
+
+### 2026-12-23 - Step 3: star schema with dbt (local Docker Postgres)
+Infrastructure:
+- `docker-compose.yml`: Postgres **19** (latest; Neon supports it since 2026-11-19), with a named volume and a health check.
+- This PC already runs native Postgres 14 and 15 services on ports 5432 and 5433. They answered first on `localhost:5432`, and our login failed there. Docker Postgres is therefore published on port **5434**.
+- `.env` holds the local settings (git-ignored); `.env.example` is the committed template.
+- `requirements.txt` adds psycopg 3.3.11, python-dotenv 1.2.4, dbt-core 1.12.8 and dbt-postgres 1.11.0. dbt v2 exists, but its docs say Postgres stays on v1, pinned.
+
+Python load (`etl/load.py`, `etl/run.py`):
+- `raw.service_requests`: 17 typed columns plus `loaded_at`, primary key `unique_key`.
+- Each page is bulk-copied (`COPY`) into a temporary table, then upserted (`insert ... on conflict (unique_key) do update`). New requests are inserted; status changes overwrite the old values.
+- Run: `python -m etl.run --days 7`. The dev sample is 65,254 rows (16 MB).
+
+dbt project (`dbt/`):
+- `profiles.yml` reads every connection value from environment variables. Locally: `dotenv run -- dbt build --project-dir dbt --profiles-dir dbt`.
+- `macros/generate_schema_name.sql` gives plain schema names: `staging`, `marts`, `seeds`.
+- `seeds/problem_categories.csv` maps the 181 problems to 12 categories. It was drafted with keyword rules and then corrected by hand: substring matches had put COOLING TOWER in Parking, NON-EMERGENCY POLICE MATTER in Sanitation and OUTDOOR DINING in Housing. OTHER was split into Parks & Trees, Health & Environment, Public Safety and Consumer & Business, which brought OTHER from 8.5% to 0.6% of requests.
+- `models/staging/stg_service_requests.sql` (view): friendly names; `resolution_hours` (null if open or flagged, `greatest(0, ...)` for the minute rounding); integer `date_key` (YYYYMMDD); md5 surrogate keys (`dbt_utils.generate_surrogate_key`), computed once and shared by all marts.
+- `models/marts/` (tables): `dim_agencies`, `dim_statuses`, `dim_channels`, `dim_problems` (seed join, unknown problems become OTHER), `dim_addresses`, `dim_locations`, `dim_date` (generate_series, no gaps), `fact_service_requests`.
+
+Verification on the 7-day sample:
+- `dbt build`: 10 of 10 OK.
+- Every dimension key is unique; the fact has 65,754 rows and 65,754 unique request ids.
+- 0 fact rows without a matching row in any of the 7 dimensions.
+- 0 problems missing from the seed.
+- Sizes: fact 18 MB, raw 16 MB, dims under 8 MB. Projected for 90 days: about 600 MB of Neon's 1 GB. The md5 text keys are the main cost; integer keys would roughly halve the fact table if space gets tight.

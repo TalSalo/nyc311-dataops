@@ -1,0 +1,45 @@
+# dbt_project.yml - main settings of the dbt project that turns raw.service_requests into the star schema.
+
+# Project name; used in folder-level settings below and in the compiled SQL.
+name: nyc311_dwh
+# Version of this project (our own numbering, not the dbt version).
+version: "1.0.0"
+# Name of the connection profile in profiles.yml that dbt uses to reach Postgres.
+profile: nyc311_dwh
+
+# Folder that holds the SQL models (staging and marts).
+model-paths: ["models"]
+# Folder that holds the seed CSV files (the problem-category mapping).
+seed-paths: ["seeds"]
+# Folder that holds reusable SQL macros.
+macro-paths: ["macros"]
+# Folder that holds custom (singular) data tests, added in step 4.
+test-paths: ["tests"]
+# Folder where dbt writes compiled SQL and run results (ignored by git).
+target-path: "target"
+# Folders that "dbt clean" deletes: build output and downloaded packages.
+clean-targets: ["target", "dbt_packages"]
+
+# Settings applied to whole folders of models.
+models:
+  # Applies to every model of this project.
+  nyc311_dwh:
+    # models/staging: light renaming and derived columns on top of the raw table.
+    staging:
+      # Build staging models as views: no storage used, always up to date with the raw table.
+      +materialized: view
+      # Put them in the schema "staging" (the profile schema is prefixed, see macros/generate_schema_name.sql).
+      +schema: staging
+    # models/marts: the star schema that Power BI reads.
+    marts:
+      # Build the dimensions and the fact as real tables, so Power BI queries are fast.
+      +materialized: table
+      # Put them in the schema "marts".
+      +schema: marts
+
+# Settings applied to all seed CSV files.
+seeds:
+  # Applies to every seed of this project.
+  nyc311_dwh:
+    # Load seeds into the schema "seeds".
+    +schema: seeds

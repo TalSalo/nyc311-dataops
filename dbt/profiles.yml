@@ -1,0 +1,29 @@
+# profiles.yml - how dbt connects to Postgres. It contains no secrets: every value comes from an environment variable
+# (locally loaded from .env with "dotenv run", in GitHub Actions from repository secrets).
+
+# Profile name; must match "profile:" in dbt_project.yml.
+nyc311_dwh:
+  # The target (connection) used when none is given on the command line.
+  target: default
+  # The list of available targets; one is enough, because the environment variables decide local Docker vs Neon.
+  outputs:
+    # The target named "default".
+    default:
+      # Adapter type: Postgres (provided by the dbt-postgres package).
+      type: postgres
+      # Server host name, for example localhost (Docker) or the Neon host.
+      host: "{{ env_var('POSTGRES_HOST') }}"
+      # Server port; as_number() turns the text from the environment into a number.
+      port: "{{ env_var('POSTGRES_PORT') | as_number }}"
+      # Database user.
+      user: "{{ env_var('POSTGRES_USER') }}"
+      # Password of that user.
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      # Database name.
+      dbname: "{{ env_var('POSTGRES_DB') }}"
+      # Default schema; models with +schema settings go to staging, marts or seeds instead.
+      schema: public
+      # Encryption mode: "prefer" locally (Docker has no TLS); set POSTGRES_SSLMODE=require for Neon.
+      sslmode: "{{ env_var('POSTGRES_SSLMODE', 'prefer') }}"
+      # Number of models dbt builds in parallel.
+      threads: 4
