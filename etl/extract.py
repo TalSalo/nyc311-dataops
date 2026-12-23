@@ -1,0 +1,125 @@
+"""Extract NYC 311 service requests from the NYC Open Data Socrata v2 API, one page at a time."""
+
+# logging prints progress messages with a timestamp, so long downloads show where they are.
+import logging
+# datetime and timedelta compute the start date of the download window (for example "90 days ago").
+from datetime import date, timedelta
+# Iterator is the type hint for a function that yields pages one by one instead of returning them all at once.
+from collections.abc import Iterator
+
+# pandas turns each downloaded page (a list of JSON objects) into a table (DataFrame).
+import pandas as pd
+# requests performs the HTTP GET calls to the API.
+import requests
+
+# The v2 "resource" endpoint of the dataset "311 Service Requests from 2020 to Present" (dataset id erm2-nwe9).
+API_URL = "https://data.cityofnewyork.us/resource/erm2-nwe9.json"
+
+# The 16 source columns the analysis questions need (see questions.md); everything else is never downloaded.
+COLUMNS = [
+    # unique_key is the request's id: the primary key that identifies one service request.
+    "unique_key",
+    # created_date is when the request was opened: used for dim_date and resolution time (question 4).
+    "created_date",
+    # closed_date is when the request was closed (empty if still open): used for resolution time (question 4).
+    "closed_date",
+    # agency is the short agency code (for example "NYPD"): key of dim_agencies (question 1).
+    "agency",
+    # agency_name is the full agency name (for example "New York City Police Department"): label in dim_agencies.
+    "agency_name",
+    # complaint_type is shown on the portal as "Problem": the middle level of dim_problems.
+    "complaint_type",
+    # descriptor is shown as "Problem Detail": the lowest level of dim_problems.
+    "descriptor",
+    # status is the request state (Open, In Progress, Closed, ...): dim_statuses (question 6).
+    "status",
+    # open_data_channel_type is how the request was submitted (ONLINE, PHONE, ...): dim_channels (question 5).
+    "open_data_channel_type",
+    # street_name is the street of the incident: dim_addresses (questions 2 and 3).
+    "street_name",
+    # incident_address is the full street address (house number + street): dim_addresses.
+    "incident_address",
+    # incident_zip is the 5-digit ZIP code of the incident: dim_addresses.
+    "incident_zip",
+    # city is the city or neighborhood name the address belongs to: dim_addresses.
+    "city",
+    # borough is one of the 5 NYC boroughs (or "Unspecified"): dim_addresses (question 3).
+    "borough",
+    # latitude of the incident location: dim_locations (for maps).
+    "latitude",
+    # longitude of the incident location: dim_locations (for maps).
+    "longitude",
+]
+
+# Rows per API call; 50,000 is the documented maximum page size of the Socrata v2 API.
+PAGE_SIZE = 50_000
+
+# Seconds to wait for one API response; without a token a full page can take over a minute, so allow 5 minutes.
+REQUEST_TIMEOUT = 300
+
+# A module-level logger named after this file ("etl.extract"), so log lines show where they come from.
+log = logging.getLogger(__name__)
+
+
+# Build the SoQL filter for the first (full) load: all requests created in the last `days` days.
+def first_load_filter(days: int = 90) -> str:
+    """Return a SoQL WHERE clause selecting requests created in the last `days` days."""
+    # Compute the first day of the window, for example 90 days before today.
+    start = date.today() - timedelta(days=days)
+    # SoQL compares dates as ISO text in single quotes, for example created_date >= '2026-09-24'.
+    return f"created_date >= '{start.isoformat()}'"
+
+
+# Download a single page of rows from the API.
+def fetch_page(where: str, offset: int, limit: int) -> list[dict]:
+    """Download up to `limit` rows matching `where`, skipping the first `offset` rows."""
+    # Query parameters in Socrata's SoQL language; requests URL-encodes them for us.
+    params = {
+        # $select asks only for our 16 columns, which cuts the download size by more than half.
+        "$select": ",".join(COLUMNS),
+        # $where filters on the server, so only the rows we want are sent.
+        "$where": where,
+        # $order by the system row id (:id) gives a stable order, so paging with $offset never skips or repeats rows.
+        "$order": ":id",
+        # $limit is the page size: how many rows this call returns at most.
+        "$limit": limit,
+        # $offset is how many rows of the ordered result to skip: 0, then 50000, then 100000, ...
+        "$offset": offset,
+    }
+    # Send the GET request and wait up to REQUEST_TIMEOUT seconds for the answer.
+    response = requests.get(API_URL, params=params, timeout=REQUEST_TIMEOUT)
+    # Stop with a clear error if the API answered with an HTTP error (for example 429 too many requests or 500).
+    response.raise_for_status()
+    # The body is a JSON list of objects, one per row; empty fields are simply missing from the object.
+    return response.json()
+
+
+# Download every row matching the filter, yielding one DataFrame per page so memory stays small.
+def extract_pages(where: str, max_rows: int | None = None) -> Iterator[pd.DataFrame]:
+    """Yield pages (DataFrames) of all rows matching `where`; stop after `max_rows` rows if given (for tests)."""
+    # Number of rows downloaded so far; also the $offset of the next page.
+    offset = 0
+    # Keep fetching pages until the API runs out of rows or we reach max_rows.
+    while True:
+        # Page size for this call: a full page, or fewer if max_rows is close.
+        limit = PAGE_SIZE if max_rows is None else min(PAGE_SIZE, max_rows - offset)
+        # Download the page as a list of row objects.
+        rows = fetch_page(where, offset, limit)
+        # Stop when the API returns nothing (the previous page was exactly the last one).
+        if not rows:
+            # Leave the loop; the generator then ends.
+            break
+        # Build the DataFrame with all 16 columns in a fixed order, even if some are missing in this page.
+        # dtype="str" keeps every column as text (the API sends only text); without it, a column that is empty in
+        # every row of the page would be guessed as float and the text cleaning (.str) would fail on it.
+        page = pd.DataFrame(rows, columns=COLUMNS, dtype="str")
+        # Move the offset forward by the number of rows received.
+        offset += len(rows)
+        # Report progress, for example "Downloaded 50000 rows (total 100000)".
+        log.info("Downloaded %d rows (total %d)", len(rows), offset)
+        # Hand this page to the caller (cleaning / loading) before downloading the next one.
+        yield page
+        # A short page means it was the last one; also stop once max_rows is reached.
+        if len(rows) < limit or (max_rows is not None and offset >= max_rows):
+            # Leave the loop; the generator then ends.
+            break

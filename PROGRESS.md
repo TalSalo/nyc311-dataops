@@ -23,7 +23,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 | # | Step | Status |
 |---|---|---|
 | 1 | Create the public GitHub repo and push the project files | Done |
-| 2 | Extract with Python (Socrata API: needed columns, last 90 days, incremental) and clean the data with Python | Pending |
+| 2 | Extract with Python (Socrata API: needed columns, last 90 days, incremental) and clean the data with Python | Done (the incremental `:updated_at` filter is wired in step 5, where the last-run time is stored) |
 | 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Pending |
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Pending |
 | 5 | Load into Neon Postgres and browse the data in DBeaver | Pending |
@@ -61,3 +61,29 @@ Analysis questions are in `questions.md`. Decisions driven by them:
 - Question 5 needs `open_data_channel_type` (ONLINE, MOBILE, PHONE, UNKNOWN, OTHER), which becomes `dim_channels`.
 - Question 4 (resolution time): 113,632 requests are not closed yet; 970 have a close date before the open date and will be flagged and excluded.
 - Final source columns (16): `unique_key`, `created_date`, `closed_date`, `agency`, `agency_name`, `complaint_type`, `descriptor`, `status`, `open_data_channel_type`, `street_name`, `incident_address`, `incident_zip`, `city`, `borough`, `latitude`, `longitude`.
+
+### 2026-12-23 - Step 2: extract and clean (Python)
+Decision: use the Socrata **v2** API without an app token (slower, about 23 min for the first 90-day load, but no account needed).
+
+Files:
+- `requirements.txt`: pandas 3.1.2 and requests 2.34.2 (the latest versions; the old pins did not install on Python 3.13). Database libraries are added in step 5.
+- `etl/extract.py`: downloads only the 16 columns, 50,000 rows per call, ordered by the system id `:id` so paging never skips or repeats rows. It yields one page at a time to keep memory low. Every raw column is typed as text.
+- `etl/clean.py`: cleans one page.
+
+Data-quality issues measured over all 90 days, and the rule for each:
+
+| Issue | Size | Rule |
+|---|---|---|
+| Extra spaces inside text (`BAY   10 STREET`) | 45,315 rows | collapse repeated spaces, trim the ends (all text columns) |
+| Mixed case (`avenue` / `AVENUE`, `HEAT/HOT WATER` / `Heat/Hot Water`) | 694 street groups, 7 city groups, 13 problem groups | uppercase street, address, city, borough, problem, problem detail |
+| Invalid ZIP (`1704`, `n/a`) | 3 rows | set to empty |
+| Close date before open date | 970 rows | 622 are rounding (`closed_date` is rounded down to the minute), so these are valid; 348 are real errors (mostly HPD and DOT) and are flagged in `closed_before_created` |
+| Dates and coordinates stored as text | all rows | convert to date-times and floats |
+
+- Title case was tested and rejected: it breaks acronyms (`ATM` -> `Atm`, `(DOB)` -> `(Dob)`) and apostrophes (`Marshal'S`).
+- Bug found and fixed: a page where a column is empty in every row made pandas guess `float`, and the text cleaning crashed. Fixed at the root by creating raw pages with `dtype="str"`.
+
+Tests (real API data):
+- Paging: 1,200 rows came in as 500 + 500 + 200, with 1,200 unique keys.
+- Cleaning on 5,000 rows: same row count, no extra spaces or lowercase left, all ZIPs 5 digits or empty, correct types.
+- Flag on all 970 suspect rows: exactly the 348 real errors are flagged.

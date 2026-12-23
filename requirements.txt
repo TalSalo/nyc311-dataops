@@ -1,4 +1,8 @@
-pandas==2.2.2
-sqlalchemy==2.0.30
-psycopg2-binary==2.9.9
-requests==2.32.3
+# requirements.txt - Python libraries the pipeline needs, pinned to exact versions so every run (local or GitHub) is identical.
+# Install them with: pip install -r requirements.txt
+# Database libraries (for loading into Postgres) will be added in step 5, when they are first used.
+
+# pandas holds the downloaded rows as a table (DataFrame) and does all the cleaning: types, text case, flags.
+pandas==3.1.2
+# requests sends the HTTP calls to the NYC Open Data (Socrata v2) API and returns the JSON responses.
+requests==2.34.2
