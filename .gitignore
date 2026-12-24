@@ -28,3 +28,5 @@ logs/
 # ---------------- Local data ----------------
 # data/ is for any raw or cleaned files saved locally while developing; the real data lives in Postgres.
 data/
+# dbt writes an anonymous user id here on first run.
+.user.yml

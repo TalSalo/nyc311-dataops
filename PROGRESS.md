@@ -28,7 +28,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Done |
 | 5 | Load into Neon Postgres and browse the data in DBeaver | Done |
 | 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Done (cron-job.org job verified, run 51656912298) |
-| 7 | Connect Power BI to Neon and build the analysis | Pending |
+| 7 | Connect Power BI to Neon and build the analysis (PBIP project files in GitHub) | In progress |
 
 ## Log
 
@@ -201,3 +201,10 @@ cron-job.org job (set up by the user):
 - Schedule: daily at 04:00 UTC (06:00 local, UTC+2). The city publishes its daily batch at about 02:31 UTC.
 - First test run returned 404: the job's request method was GET (cron-job.org's default). Proven by sending a GET with a valid token (404) against a POST with no or a bad token (401). Fix: request method set to POST.
 - After the fix, the cron-job.org "Test run" returned 200 and started run 51656912298: test passed (5,000 rows, 51/51), load passed (incremental, 0 new rows because today's city batch was already loaded), dbt 51/51 on Neon, freshness PASS.
+
+### 2026-12-24 - Step 7a: read-only Power BI login
+Decisions: the report is built as a Power BI project (PBIP: text files for the model, measures and pages) committed to GitHub; Power BI signs in with its own read-only login instead of the owner login.
+- [scripts/create_powerbi_reader.py](scripts/create_powerbi_reader.py) (run once) creates login `powerbi_reader` with USAGE on schemas `marts` and `audit`, SELECT on their tables, and default privileges so tables that dbt recreates later are readable too.
+- The password is generated, stored only in `.env.neon` (`POWERBI_PASSWORD`), never printed.
+- Verified locally (Docker) and on Neon: reading the fact, dimensions and the run log works; reading `raw` or `staging`, deleting rows and creating tables are refused.
+- Verified locally that access survives a dbt rebuild (`dbt run` of dim_statuses and the fact, then read again). On Neon `pg_default_acl` shows `powerbi_reader=r/neondb_owner` for `marts` and `audit`.
