@@ -27,7 +27,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 | 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Done (on local Docker Postgres with a 7-day sample) |
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Done |
 | 5 | Load into Neon Postgres and browse the data in DBeaver | Done |
-| 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Done (cron-job.org job set up by the user) |
+| 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Done (cron-job.org job verified, run 51656912298) |
 | 7 | Connect Power BI to Neon and build the analysis | Pending |
 
 ## Log
@@ -199,3 +199,5 @@ cron-job.org job (set up by the user):
 - Token: a GitHub fine-grained personal access token limited to this repository, with only **Actions: Read and write**.
 - Request: `POST https://api.github.com/repos/TalSalo/nyc311-dataops/actions/workflows/pipeline.yml/dispatches`, headers `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`, `X-GitHub-Api-Version: 2026-03-10`, `Content-Type: application/json`, body `{"ref":"main"}`.
 - Schedule: daily at 04:00 UTC (06:00 local, UTC+2). The city publishes its daily batch at about 02:31 UTC.
+- First test run returned 404: the job's request method was GET (cron-job.org's default). Proven by sending a GET with a valid token (404) against a POST with no or a bad token (401). Fix: request method set to POST.
+- After the fix, the cron-job.org "Test run" returned 200 and started run 51656912298: test passed (5,000 rows, 51/51), load passed (incremental, 0 new rows because today's city batch was already loaded), dbt 51/51 on Neon, freshness PASS.
