@@ -1,0 +1,173 @@
+# pipeline.yml - GitHub Actions workflow of the NYC 311 data pipeline.
+# The daily run is started by cron-job.org, which calls GitHub's "workflow dispatch" API at a fixed time;
+# GitHub's own "schedule" trigger is deliberately not used, because it is often delayed or skipped.
+#   job "test": throwaway Docker Postgres + small API sample + dbt build (all tests). Runs on every trigger.
+#   job "load": incremental load into Neon + dbt build + freshness check. Runs only for the daily dispatch,
+#               and only if "test" passed, so broken code never reaches the production database.
+
+# Name shown in the GitHub "Actions" tab.
+name: pipeline
+
+# Events that start the workflow.
+on:
+  # Manual / API start: cron-job.org calls POST .../actions/workflows/pipeline.yml/dispatches every day.
+  workflow_dispatch:
+  # Every push to the main branch runs the tests (job "load" is skipped for pushes).
+  push:
+    # Only the main branch.
+    branches: [main]
+  # Every pull request runs the tests too.
+  pull_request:
+
+# Never run two pipelines at the same time (two loads into Neon would compete); a new run waits for the old one.
+concurrency:
+  # All runs share one group name, so they queue behind each other.
+  group: pipeline
+  # Do not cancel a running pipeline when a new one is queued; let it finish.
+  cancel-in-progress: false
+
+# The workflow only needs to read the repository code (least privilege for the automatic GITHUB_TOKEN).
+permissions:
+  # Read access to the repository contents.
+  contents: read
+
+# Environment variables shared by every job.
+env:
+  # Do not send anonymous usage statistics from dbt.
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+  # Python version used in all jobs (the same as on the development PC).
+  PYTHON_VERSION: "3.13"
+
+# The jobs of the workflow.
+jobs:
+  # ---------------- Job 1: test on a throwaway database ----------------
+  test:
+    # Name shown in the GitHub UI.
+    name: test (Docker Postgres + sample)
+    # A fresh Ubuntu virtual machine provided by GitHub for free (unlimited minutes for public repositories).
+    runs-on: ubuntu-latest
+    # Stop the job if it takes longer than 30 minutes (for example if the API hangs).
+    timeout-minutes: 30
+    # Extra containers that run next to the job: here the throwaway Postgres.
+    services:
+      # Service name; the job reaches it on localhost because the port is published below.
+      postgres:
+        # The same Postgres major version as Neon (production) and the local Docker database.
+        image: postgres:18-alpine
+        # Settings the Postgres image reads on start; this database is deleted after the job, so no secrets needed.
+        env:
+          # User created on start.
+          POSTGRES_USER: ci
+          # Password of that user (throwaway database, so a fixed value is fine).
+          POSTGRES_PASSWORD: ci
+          # Database created on start.
+          POSTGRES_DB: nyc311
+        # Publish the container's port 5432 on the virtual machine's port 5432.
+        ports:
+          # "machine port : container port".
+          - 5432:5432
+        # Docker options: wait until Postgres accepts connections before the job's steps start.
+        options: >-
+          --health-cmd "pg_isready -U ci -d nyc311"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    # Connection settings for Python and dbt, pointing at the throwaway database.
+    env:
+      # The service container is reachable on localhost.
+      POSTGRES_HOST: localhost
+      # Standard port, published above.
+      POSTGRES_PORT: "5432"
+      # Same user as the service container.
+      POSTGRES_USER: ci
+      # Same password as the service container.
+      POSTGRES_PASSWORD: ci
+      # Same database as the service container.
+      POSTGRES_DB: nyc311
+    # The steps of the job, run in order.
+    steps:
+      # Download the repository code into the virtual machine.
+      - uses: actions/checkout@v7
+      # Install Python.
+      - uses: actions/setup-python@v7
+        # Settings of the setup-python action.
+        with:
+          # The Python version defined at the top.
+          python-version: ${{ env.PYTHON_VERSION }}
+          # Cache downloaded pip packages between runs (keyed on requirements.txt), so installs are faster.
+          cache: pip
+      # Install the pinned libraries (pandas, requests, psycopg, python-dotenv, dbt).
+      - name: Install requirements
+        # The shell command to run.
+        run: pip install -r requirements.txt
+      # Load a small real sample: at most 5,000 requests from the last 2 days (enough to exercise every model).
+      - name: Load API sample into test database
+        # The shell command to run.
+        run: python -m etl.run --days 2 --max-rows 5000
+      # Download the dbt packages (dbt_utils).
+      - name: dbt deps
+        # The shell command to run.
+        run: dbt deps --project-dir dbt --profiles-dir dbt
+      # Build all models and run all tests (data tests, unit test, singular test) against the sample.
+      - name: dbt build (test database)
+        # The shell command to run.
+        run: dbt build --project-dir dbt --profiles-dir dbt
+
+  # ---------------- Job 2: load production (Neon) ----------------
+  load:
+    # Name shown in the GitHub UI.
+    name: load (Neon production)
+    # Start only after job "test" succeeded.
+    needs: test
+    # Run only for the daily dispatch from cron-job.org (or a manual "Run workflow"), never for pushes.
+    if: github.event_name == 'workflow_dispatch'
+    # A fresh Ubuntu virtual machine.
+    runs-on: ubuntu-latest
+    # A full reload takes about 16 minutes and API retries can add more; allow up to 2 hours.
+    timeout-minutes: 120
+    # Neon connection settings, taken from encrypted repository secrets (never written in the code).
+    env:
+      # Neon host name (direct, not -pooler).
+      POSTGRES_HOST: ${{ secrets.POSTGRES_HOST }}
+      # Neon uses the standard port.
+      POSTGRES_PORT: "5432"
+      # Neon database user.
+      POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+      # Neon password.
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      # Neon database name.
+      POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+      # Neon accepts only encrypted connections.
+      POSTGRES_SSLMODE: require
+    # The steps of the job, run in order.
+    steps:
+      # Download the repository code.
+      - uses: actions/checkout@v7
+      # Install Python.
+      - uses: actions/setup-python@v7
+        # Settings of the setup-python action.
+        with:
+          # The Python version defined at the top.
+          python-version: ${{ env.PYTHON_VERSION }}
+          # Reuse the pip cache.
+          cache: pip
+      # Install the pinned libraries.
+      - name: Install requirements
+        # The shell command to run.
+        run: pip install -r requirements.txt
+      # Incremental load: only requests the city changed since the last run (full 90 days if the table is empty).
+      - name: Extract, clean, load into Neon
+        # The shell command to run.
+        run: python -m etl.run
+      # Download the dbt packages.
+      - name: dbt deps
+        # The shell command to run.
+        run: dbt deps --project-dir dbt --profiles-dir dbt
+      # Rebuild the star schema in Neon and run all tests; the post-hook writes the run log for Power BI.
+      - name: dbt build (Neon)
+        # The shell command to run.
+        run: dbt build --project-dir dbt --profiles-dir dbt
+      # Check that the raw data is fresh (warns after 30 h, fails after 54 h without new data).
+      - name: dbt source freshness
+        # The shell command to run.
+        run: dbt source freshness --project-dir dbt --profiles-dir dbt
