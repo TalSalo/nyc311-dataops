@@ -19,13 +19,6 @@ on:
   # Every pull request runs the tests too.
   pull_request:
 
-# Never run two pipelines at the same time (two loads into Neon would compete); a new run waits for the old one.
-concurrency:
-  # All runs share one group name, so they queue behind each other.
-  group: pipeline
-  # Do not cancel a running pipeline when a new one is queued; let it finish.
-  cancel-in-progress: false
-
 # The workflow only needs to read the repository code (least privilege for the automatic GITHUB_TOKEN).
 permissions:
   # Read access to the repository contents.
@@ -121,6 +114,14 @@ jobs:
     needs: test
     # Run only for the daily dispatch from cron-job.org (or a manual "Run workflow"), never for pushes.
     if: github.event_name == 'workflow_dispatch'
+    # Never run two Neon loads at the same time. Set on this job only (not the whole workflow): GitHub keeps one
+    # waiting run per group and cancels older waiting ones, so a workflow-wide group would let a push cancel a
+    # waiting daily run. Test jobs use separate throwaway databases and may run in parallel.
+    concurrency:
+      # All Neon loads share this group, so they queue behind each other.
+      group: neon-load
+      # Let a running load finish instead of cancelling it.
+      cancel-in-progress: false
     # A fresh Ubuntu virtual machine.
     runs-on: ubuntu-latest
     # A full reload takes about 16 minutes and API retries can add more; allow up to 2 hours.

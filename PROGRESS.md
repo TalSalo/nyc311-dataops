@@ -186,7 +186,7 @@ Decision: cron-job.org provides the exact daily timing; GitHub's free runner exe
 - Triggers: `workflow_dispatch` (the daily call from cron-job.org), `push` to main and `pull_request`.
 - Job **test** runs on every trigger. A Postgres 18 Docker service container (throwaway) receives a 5,000-row API sample from the last 2 days, then `dbt build` runs every test.
 - Job **load** runs only on `workflow_dispatch` and only if test passed: `python -m etl.run` (incremental), then `dbt build`, then `dbt source freshness` against Neon.
-- `concurrency: pipeline` keeps two runs from loading Neon at the same time; `permissions: contents: read`; timeouts are 30 min (test) and 120 min (load).
+- `concurrency: neon-load` on the load job only keeps two runs from loading Neon at the same time. It was first set for the whole workflow, but GitHub cancels older *waiting* runs in a group, so a push could have cancelled a waiting daily run. Other settings: `permissions: contents: read`; timeouts of 30 min (test) and 120 min (load).
 - The Neon credentials are GitHub repository secrets (`POSTGRES_HOST`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`), set with `gh secret set` straight from `.env.neon` and never printed.
 
 Verification:
