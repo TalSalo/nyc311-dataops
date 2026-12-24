@@ -27,7 +27,7 @@ ETL demo: extract NYC 311 Service Requests from an open API, clean the data in P
 | 3 | Star schema with dbt: `fact_service_requests`, `dim_agencies`, `dim_statuses`, `dim_addresses` (street, zip, city, borough), `dim_locations` (latitude/longitude), `dim_date`, `dim_problems` (category > problem > problem detail, categories from a dbt seed), `dim_channels` | Done (on local Docker Postgres with a 7-day sample) |
 | 4 | Add dbt pre-hooks, post-hooks, tests and ephemeral models where useful | Done |
 | 5 | Load into Neon Postgres and browse the data in DBeaver | Done |
-| 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Pending |
+| 6 | Automation: GitHub Actions workflow (dbt tests on Docker Postgres, then load to Neon), triggered daily by cron-job.org | Done (cron-job.org job set up by the user) |
 | 7 | Connect Power BI to Neon and build the analysis | Pending |
 
 ## Log
@@ -178,3 +178,24 @@ API reliability:
 - A reload attempt failed with a read timeout: the API gave no answer for over 5 minutes. Measured right after: the same page took 110 s, and 2 of 3 attempts exceeded 120 s (normally 5-7 s). Unauthenticated access gets the lowest priority.
 - Neon stayed consistent: the partial run only refreshed 50,000 rows and moved the watermark to a safe, slightly earlier point, so no reload was needed.
 - Fix: one `requests.Session` with a `urllib3` `Retry` (5 retries, exponential waits, also on 429/5xx). Verified with a forced 1 ms timeout: 5 retries at 2, 4, 8, 16 s, then a clear error after 30 s.
+
+### 2026-12-24 - Step 6: automation (cron-job.org + GitHub Actions)
+Decision: cron-job.org provides the exact daily timing; GitHub's free runner executes the pipeline. GitHub's own `schedule` trigger is not used (often delayed or skipped). cron-job.org cannot run code itself; it only calls a URL.
+
+`.github/workflows/pipeline.yml` (actions/checkout v7, actions/setup-python v7, Python 3.13):
+- Triggers: `workflow_dispatch` (the daily call from cron-job.org), `push` to main and `pull_request`.
+- Job **test** runs on every trigger. A Postgres 18 Docker service container (throwaway) receives a 5,000-row API sample from the last 2 days, then `dbt build` runs every test.
+- Job **load** runs only on `workflow_dispatch` and only if test passed: `python -m etl.run` (incremental), then `dbt build`, then `dbt source freshness` against Neon.
+- `concurrency: pipeline` keeps two runs from loading Neon at the same time; `permissions: contents: read`; timeouts are 30 min (test) and 120 min (load).
+- The Neon credentials are GitHub repository secrets (`POSTGRES_HOST`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`), set with `gh secret set` straight from `.env.neon` and never printed.
+
+Verification:
+- Push run: test passed in 57 s (5,000 rows; dbt 51 of 51); load was skipped as intended.
+- Dispatch run: test passed, then load passed in 1 min 19 s. It was incremental from watermark 2026-12-23 02:33:02.872: 109,145 rows (the city's 2026-12-24 batch) in 23 s. The retention window moved to 2026-09-25, leaving 988,569 rows. dbt 51 of 51 and freshness passed. The new watermark is 2026-12-24 02:33:49. The database is 603 MB.
+- The exact cron-job.org request (POST to the dispatch API with `X-GitHub-Api-Version: 2026-03-10` and body `{"ref":"main"}`) returned HTTP 200 and queued a run.
+- To watch: database size grew 560 -> 576 -> 603 MB from row versions left by daily updates; Postgres autovacuum should let that space be reused, so growth should level off.
+
+cron-job.org job (set up by the user):
+- Token: a GitHub fine-grained personal access token limited to this repository, with only **Actions: Read and write**.
+- Request: `POST https://api.github.com/repos/TalSalo/nyc311-dataops/actions/workflows/pipeline.yml/dispatches`, headers `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`, `X-GitHub-Api-Version: 2026-03-10`, `Content-Type: application/json`, body `{"ref":"main"}`.
+- Schedule: daily at 04:00 UTC (06:00 local, UTC+2). The city publishes its daily batch at about 02:31 UTC.
